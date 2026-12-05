@@ -1,13 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
+import { loadCustomConfig, normalizeCustomConfig } from "./custom-config.mjs";
 import { canonicalModelID, estimate, validID } from "./estimator.mjs";
 import { createStore } from "./storage.mjs";
 
 const unsupported = (reason) => ({ status: "unsupported", reason });
-const harnesses = new Set(["opencode", "vibe"]);
 const timelineOptions = { direction: "tail", limit: 1, wholeTurns: true };
-const usageProviders = new Map([["vibe", "mistral"]]);
+export const defaultUsageProviders = new Map([
+  ["vibe", "mistral"],
+  ["claude", "anthropic"],
+]);
 const refreshAgent = async (agent, context) => (await context.paseo.agents.ref(agent.id).refresh()).agent;
 const refetchTurn = (agent, context) => context.paseo.agents.ref(agent.id).timeline.refetch(timelineOptions);
+
+function resolveConfig(config) {
+  if (!config) return loadCustomConfig();
+  return config.models instanceof Map ? config : normalizeCustomConfig(config);
+}
+
+export function resolveUsageProvider(harness, cfg) {
+  return cfg.harnesses.get(harness) ?? defaultUsageProviders.get(harness);
+}
 
 function durationSeconds(value) {
   if (typeof value !== "string") return undefined;
@@ -24,15 +37,12 @@ function generationTokens(value) {
   return Math.round(Number(match[1]) * (match[2] === "M" ? 1e6 : match[2] === "K" ? 1e3 : 1));
 }
 
-// A turn opens with one prompt: typed by the user, or delivered by Paseo on another
-// agent's behalf as a synthetic `agent_message` tool call. The model never invokes
-// that call, so it is a prompt, not a tool step.
 const agentMessage = (item) =>
   item.type === "tool_call" && item.name === "agent_message" &&
   typeof item.callId === "string" && item.callId.startsWith("paseo-agent-message:");
 const promptId = (item) => agentMessage(item) ? item.callId : item.providerMessageId ?? item.messageId;
 
-function measure(entries, turnId) {
+function measure(entries, turnId, cfg) {
   const turn = entries.filter((row) => row.turnId === turnId);
   if (!turn.length) return unsupported("missing-correlated-turn");
   const footers = turn.filter((row) => row.turnMetrics?.length);
@@ -44,27 +54,23 @@ function measure(entries, turnId) {
   if (!Number.isSafeInteger(outputTokenCount) || outputTokenCount <= 0)
     return unsupported("invalid-or-missing-generation-usage");
 
-  // V2 renders Steps only for >1; its Model label describes only the last step.
   if (metrics.has("Steps")) return unsupported("opencode-multistep-models-unverified");
   const prompts = turn.filter(({ item }) => item.type === "user_message" || agentMessage(item));
   const replies = turn.filter(({ item }) => item.type === "assistant_message");
   if (prompts.length !== 1 || !validID(promptId(prompts[0].item)) ||
       replies.length !== 1 || replies[0] !== footer || !validID(footer.item.messageId))
     return unsupported("opencode-unverified-step-boundary");
-  // Response is only emitted with credible first-token/streamed timestamps and
-  // no tool parts. Never use Elapsed or assume Model time excludes settlement
-  // for tool turns: the displayed duration is rounded step time, not API time.
   if (metrics.has("Tool time") || turn.some(({ item }) => item.type === "tool_call" && !agentMessage(item)))
     return unsupported("opencode-tool-step-timing-unverified");
   const latencySeconds = durationSeconds(metrics.get("Model time"));
   if (!/^~[1-9]\d* tok\/s$/.test(metrics.get("Response")) || !latencySeconds)
     return unsupported("invalid-or-missing-timing");
 
-  const model = /^([a-z0-9-]+)\/([a-zA-Z0-9_.:/-]+)(?: \([a-zA-Z0-9_.:-]+\))?$/.exec(metrics.get("Model"));
+  const model = /^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.:/-]+)(?: \([a-zA-Z0-9_.:-]+\))?$/.exec(metrics.get("Model"));
   if (!model) return unsupported("invalid-or-missing-model-attribution");
   const [, providerID, rawModelID] = model;
-  const modelID = canonicalModelID(providerID, rawModelID);
-  const result = estimate({ providerID, modelID, outputTokenCount, latencySeconds });
+  const modelID = canonicalModelID(providerID, rawModelID, { config: cfg });
+  const result = estimate({ providerID, modelID, outputTokenCount, latencySeconds, config: cfg });
   if (result.status !== "estimated") return result;
   return {
     ...result, providerID, modelID, latencySeconds,
@@ -74,7 +80,7 @@ function measure(entries, turnId) {
   };
 }
 
-async function measureUsage(event, context, harness, readSnapshot) {
+async function measureUsage(event, context, harness, readSnapshot, cfg) {
   const [snapshot, page] = await Promise.all([
     Promise.resolve().then(() => readSnapshot(event.agent, context)).catch(() => undefined),
     Promise.resolve().then(() => refetchTurn(event.agent, context)).catch(() => undefined),
@@ -83,9 +89,17 @@ async function measureUsage(event, context, harness, readSnapshot) {
     .flatMap((row) => (row.turnMetrics ?? []).filter(({ label }) => label === "Model"));
   if (modelMetrics.length > 1) return unsupported("invalid-or-missing-model-attribution");
   const overtaken = snapshot?.activeTurn?.turnId && snapshot.activeTurn.turnId !== event.turnId;
-  const rawModelID = modelMetrics[0]?.value ?? (overtaken ? undefined : snapshot?.model);
-  const providerID = usageProviders.get(harness);
-  const modelID = rawModelID ? canonicalModelID(providerID, rawModelID) : undefined;
+  const reportedModel = modelMetrics[0]?.value ?? (overtaken ? undefined : snapshot?.model);
+  let providerID = resolveUsageProvider(harness, cfg);
+  let rawModelID = reportedModel;
+  if (!providerID && typeof reportedModel === "string") {
+    const slash = reportedModel.indexOf("/");
+    if (slash > 0 && slash < reportedModel.length - 1) {
+      providerID = reportedModel.slice(0, slash);
+      rawModelID = reportedModel.slice(slash + 1);
+    }
+  }
+  const modelID = providerID && rawModelID ? canonicalModelID(providerID, rawModelID, { config: cfg }) : undefined;
   const notes = [
     "No API latency reported; EcoLogits derives generation latency from output tokens, not turn wall time",
     "Uses the ACP prompt-response total exposed as Paseo lastUsage; Paseo may keep old usage if the provider omits it",
@@ -94,9 +108,9 @@ async function measureUsage(event, context, harness, readSnapshot) {
   const outputTokenCount = overtaken ? undefined : snapshot?.lastUsage?.outputTokens;
   if (!Number.isSafeInteger(outputTokenCount) || outputTokenCount <= 0)
     return unsupported("missing-turn-usage");
-  if (!modelID) return unsupported("invalid-or-missing-model-attribution");
+  if (!providerID || !modelID) return unsupported("invalid-or-missing-model-attribution");
   if (!modelMetrics.length) notes.push("No matching Model footer; the snapshot's configured model is assumed");
-  const result = estimate({ providerID, modelID, outputTokenCount });
+  const result = estimate({ providerID, modelID, outputTokenCount, config: cfg });
   if (result.status !== "estimated") return result;
   result.assumptions.notes.push(...notes);
   return {
@@ -109,16 +123,16 @@ async function measureUsage(event, context, harness, readSnapshot) {
   };
 }
 
-export function createCollector({ store = createStore(), warn = console.warn, readSnapshot = refreshAgent } = {}) {
+export function createCollector({ store = createStore(), warn = console.warn, readSnapshot = refreshAgent, config } = {}) {
   const safe = (handler) => async (event, context) => {
     try {
       const { agent, turnId } = event;
-      // A null turn ID cannot safely be deduplicated; arbitrary hook fields never go to disk.
-      // Skip virtual router wrapper turns; the backing concrete harness records actual emissions.
       if (!validID(agent?.id) || !validID(turnId) || agent.provider === "router") return;
+      const cfg = resolveConfig(config);
       const key = createHash("sha256").update(JSON.stringify(["turn", agent.id, turnId])).digest("hex");
-      const harness = harnesses.has(agent.provider) ? agent.provider : "other";
-      await handler(event, context, { version: 1, key, sessionID: agent.id, harness, recordedAt: new Date().toISOString() });
+      const knownHarness = agent.provider === "opencode" || Boolean(resolveUsageProvider(agent.provider, cfg));
+      const harness = knownHarness ? agent.provider : (validID(agent.provider) ? agent.provider : "other");
+      await handler(event, context, { version: 1, key, sessionID: agent.id, harness, recordedAt: new Date().toISOString() }, cfg);
     } catch {
       try { warn("EcoLogits could not record a Paseo turn (details suppressed)."); } catch {}
     }
@@ -127,20 +141,21 @@ export function createCollector({ store = createStore(), warn = console.warn, re
     before: safe(async (_event, _context, row) => {
       await store.put("starts", row.key, row);
     }),
-    after: safe(async (event, context, row) => {
+    after: safe(async (event, context, row, cfg) => {
       if (await store.get("records", row.key)) return;
       let result;
       if (event.outcome?.kind !== "completed") result = unsupported("turn-not-completed");
-      else if (usageProviders.has(row.harness))
-        result = await measureUsage(event, context, row.harness, readSnapshot);
-      else if (row.harness !== "opencode") result = unsupported("harness-not-supported");
-      else {
+      else if (row.harness === "opencode") {
         try {
           const page = await refetchTurn(event.agent, context);
-          result = measure(page.entries, event.turnId);
+          result = measure(page.entries, event.turnId, cfg);
         } catch {
           result = unsupported("turn-timeline-unavailable");
         }
+      } else if (resolveUsageProvider(row.harness, cfg)) {
+        result = await measureUsage(event, context, row.harness, readSnapshot, cfg);
+      } else {
+        result = unsupported("harness-not-supported");
       }
       await store.put("records", row.key, { ...row, ...result });
     }),

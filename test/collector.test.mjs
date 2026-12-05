@@ -122,3 +122,37 @@ test("unsupported harnesses are marked harness-not-supported", async () => {
   await collector.after({ ...event, agent: { ...agent, provider: "unknown-harness" } }, context(modelPage()));
   assert.equal(store.records()[0].reason, "harness-not-supported");
 });
+
+test("auto-recognizes Claude ACP turns and custom models.json harnesses", async () => {
+  const store = memoryStore();
+  const collector = createCollector({
+    store,
+    config: {
+      harnesses: { "custom-acp": "openai" },
+      models: { "openai/gpt-custom-1": [200, 40] },
+    },
+  });
+  const claudeEvent = { ...event, turnId: "turn-c", agent: { ...agent, provider: "claude" } };
+  const claudeCtx = { paseo: { agents: { ref: () => ({
+    refresh: async () => ({ agent: { model: "claude-sonnet-4-6-20260514", lastUsage: { outputTokens: 250 } } }),
+    timeline: { refetch: async () => modelPage() },
+  }) } } };
+  await collector.before(claudeEvent, claudeCtx);
+  await collector.after(claudeEvent, claudeCtx);
+
+  const customEvent = { ...event, turnId: "turn-x", agent: { ...agent, provider: "custom-acp" } };
+  const customCtx = { paseo: { agents: { ref: () => ({
+    refresh: async () => ({ agent: { model: "gpt-custom-1", lastUsage: { outputTokens: 80 } } }),
+    timeline: { refetch: async () => modelPage() },
+  }) } } };
+  await collector.before(customEvent, customCtx);
+  await collector.after(customEvent, customCtx);
+
+  const [claudeRow, customRow] = store.records();
+  assert.equal(claudeRow.status, "estimated");
+  assert.equal(claudeRow.providerID, "anthropic");
+  assert.equal(claudeRow.assumptions.catalog, "anthropic/claude-sonnet-4-6");
+  assert.equal(customRow.status, "estimated");
+  assert.equal(customRow.providerID, "openai");
+  assert.equal(customRow.modelID, "gpt-custom-1");
+});

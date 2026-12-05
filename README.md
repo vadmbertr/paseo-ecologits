@@ -11,7 +11,12 @@ For each supported turn, `@ecologits/ecologits.js` computes lower and upper boun
 - **Freshwater (`L`)**: water evaporated for datacenter cooling and electricity generation.
 - **Minerals and metals (`gSbeq`)**: abiotic resource depletion in grams of antimony equivalent, mainly from server and GPU manufacturing.
 
-Estimates are grouped by model across the last 24 hours, 7 days, and 30 days. Supported providers are Mistral (through OpenCode and Mistral Vibe, including Mistral-hosted GLM and DeepSeek models) and Alan (through OpenCode).
+Estimates are grouped by model across the last 24 hours, 7 days, and 30 days.
+
+### Supported providers and harnesses
+
+- **OpenCode (`opencode`)**: automatically recognizes every bundled EcoLogits provider (`openai`, `anthropic`, `google`, `mistral`, `cohere`, `huggingface`), plus built-in mappings for `alan` and Mistral-hosted GLM and DeepSeek checkpoints.
+- **ACP harnesses (`vibe`, `claude`, or custom)**: estimates turns from Paseo's prompt-response output token totals (`vibe` → `mistral`, `claude` → `anthropic`, plus any harness mapped in `models.json`).
 
 ## Install
 
@@ -36,6 +41,31 @@ Check that the plugin is active with `paseo plugin ls`.
 - **From the command line**: Run `paseo-ecologits-report` (or `node ./bin/report.mjs`) on the Paseo host to print the JSON report.
 
 Records are saved locally under `~/.local/share/paseo-ecologits/emissions` (override with `PASEO_ECOLOGITS_DIR`).
+
+## Custom models and providers (`models.json`)
+
+To register newer models, merge quota-tier aliases, or add custom providers without editing the plugin, create `~/.config/paseo-ecologits/models.json` (or `model.json`, or set `PASEO_ECOLOGITS_MODELS` to another file path). Changes are picked up automatically without restarting Paseo:
+
+```json
+{
+  "providers": {
+    "local-vllm": { "zone": "FRA", "pue": 1.2, "wue": 0.569 }
+  },
+  "harnesses": {
+    "my-acp": "openai"
+  },
+  "aliases": {
+    "mistral": { "some-model-free": "some-model" }
+  },
+  "models": {
+    "openai/gpt-custom": [400, 80],
+    "alan/custom-dense-32b": [32],
+    "local-vllm/mistral-small": "mistralai/mistral-small-2603"
+  }
+}
+```
+
+Model entries accept `[totalBillions, activeBillions]` for Mixture-of-Experts checkpoints, `[totalBillions]` for dense checkpoints, `{ "total": ..., "active": ... }`, or `"<catalogProvider>/<catalogModel>"` pointing to an existing EcoLogits registry entry.
 
 ## Backfill past OpenCode sessions
 

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { computeLlmImpacts, electricityMixes, lowerBound, upperBound } from "@ecologits/ecologits.js";
+import { loadCustomConfig } from "../server/custom-config.mjs";
 import { canonicalModelID, estimate, resolveModel } from "../server/estimator.mjs";
 
-const run = (providerID, modelID) =>
-  estimate({ providerID, modelID, outputTokenCount: 1000, latencySeconds: 5 });
+const run = (providerID, modelID, config) =>
+  estimate({ providerID, modelID, outputTokenCount: 1000, latencySeconds: 5, config });
 const size = (result) => result.assumptions.parametersBillions;
 
 test("Mistral models, GLM checkpoints (including vibe-free), and DeepSeek estimate multi-criteria impacts", () => {
@@ -35,6 +39,73 @@ test("Mistral models, GLM checkpoints (including vibe-free), and DeepSeek estima
   const deepseek = run("mistral", "deepseek-v4-1-flash-1017");
   assert.equal(deepseek.status, "estimated");
   assert.deepEqual({ total: size(deepseek).total, active: size(deepseek).active }, { total: 763, active: 16 });
+});
+
+test("auto-recognizes built-in EcoLogits providers (openai, anthropic, google, cohere, huggingface) and dated snapshots", () => {
+  const openai = run("openai", "gpt-5.4");
+  assert.equal(openai.status, "estimated");
+  assert.equal(openai.assumptions.catalog, "openai/gpt-5.4");
+  assert.equal(openai.assumptions.zone, "USA");
+
+  const anthropic = run("anthropic", "claude-sonnet-4-6");
+  assert.equal(anthropic.status, "estimated");
+  assert.equal(anthropic.assumptions.catalog, "anthropic/claude-sonnet-4-6");
+  assert.deepEqual(anthropic.assumptions.pue, { min: 1.09, max: 1.14 });
+
+  // Dated snapshot ID automatically matches base catalogue entry.
+  const dated = run("anthropic", "claude-sonnet-4-6-20260514");
+  assert.equal(dated.status, "estimated");
+  assert.equal(dated.assumptions.catalog, "anthropic/claude-sonnet-4-6");
+
+  const google = run("google", "gemini-2.5-pro");
+  assert.equal(google.status, "estimated");
+  assert.equal(google.assumptions.catalog, "google_genai/gemini-2.5-pro");
+
+  const cohere = run("cohere", "command-a-03-2025");
+  assert.equal(cohere.status, "estimated");
+  assert.equal(cohere.assumptions.catalog, "cohere/command-a-03-2025");
+
+  const hf = run("huggingface", "openai/gpt-oss-120b");
+  assert.equal(hf.status, "estimated");
+  assert.equal(hf.assumptions.catalog, "huggingface_hub/openai/gpt-oss-120b");
+});
+
+test("loads optional models.json / model.json overlays for custom models, aliases, and providers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ecologits-cfg-"));
+  try {
+    const cfgDir = join(dir, "paseo-ecologits");
+    await writeFile(join(dir, "model.json"), JSON.stringify({
+      providers: {
+        "local-vllm": { zone: "FRA", pue: 1.15, wue: 0.3 },
+      },
+      aliases: {
+        openai: { "gpt-custom-free": "gpt-custom" },
+      },
+      models: {
+        "openai/gpt-custom": [400, 80],
+        "alan/custom-dense": [32],
+        "local-vllm/my-mistral": "mistralai/mistral-small-2603",
+      },
+    }));
+    const cfg = loadCustomConfig({ env: { PASEO_ECOLOGITS_MODELS: join(dir, "model.json"), XDG_CONFIG_HOME: cfgDir } });
+
+    assert.equal(canonicalModelID("openai", "gpt-custom-free", { config: cfg }), "gpt-custom");
+    const customOpenai = run("openai", "gpt-custom-free", cfg);
+    assert.equal(customOpenai.status, "estimated");
+    assert.deepEqual(size(customOpenai), { total: 400, active: 80 });
+
+    const customAlan = run("alan", "ARES/custom-dense", cfg);
+    assert.equal(customAlan.status, "estimated");
+    assert.deepEqual(size(customAlan), { total: 32, active: 32 });
+    assert.equal(customAlan.assumptions.zone, "FRA");
+
+    const customVllm = run("local-vllm", "my-mistral", cfg);
+    assert.equal(customVllm.status, "estimated");
+    assert.equal(customVllm.assumptions.catalog, "mistralai/mistral-small-2603");
+    assert.equal(customVllm.assumptions.pue, 1.15);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("unknown models and unsupported providers stay unsupported", () => {

@@ -1,19 +1,15 @@
-// Rebuilds estimates for past OpenCode sessions from OpenCode's own database.
-// The live ledger only sees turns that complete while the plugin runs. This reads
-// what OpenCode already stored, strictly read-only, and publishes one record per
-// model request that completed before the live ledger started, so nothing is
-// counted twice. Requests are not turns: the records say so (basis, timing).
+// SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { loadCustomConfig, normalizeCustomConfig } from "./custom-config.mjs";
 import { canonicalModelID, estimate, validID } from "./estimator.mjs";
 import { createStore } from "./storage.mjs";
 
 export const defaultDatabase = (env = process.env) =>
   join(env.XDG_DATA_HOME || join(env.HOME || homedir(), ".local", "share"), "opencode", "opencode.db");
 
-/** Start of the first turn the live ledger saw, if any. */
 async function firstLiveTurn(store) {
   const { records } = await store.list("starts");
   const times = records.map((r) => Date.parse(r.recordedAt)).filter(Number.isFinite);
@@ -22,7 +18,8 @@ async function firstLiveTurn(store) {
 
 const metricFields = ["co2eGrams", "energyKWh", "waterLiters", "adpeGramsSb"];
 
-export async function backfill({ database = defaultDatabase(), db, store = createStore(), before, dryRun = false, reestimate = false } = {}) {
+export async function backfill({ database = defaultDatabase(), db, store = createStore(), before, dryRun = false, reestimate = false, config } = {}) {
+  const cfg = config ? (config.models instanceof Map ? config : normalizeCustomConfig(config)) : loadCustomConfig();
   const cutoff = before === undefined ? await firstLiveTurn(store) ?? Date.now()
     : typeof before === "number" ? before : Date.parse(before);
   if (!Number.isFinite(cutoff)) throw new Error("Invalid cutoff time.");
@@ -45,7 +42,6 @@ export async function backfill({ database = defaultDatabase(), db, store = creat
       let message;
       try { message = JSON.parse(row.data); } catch { summary.skipped++; continue; }
       const completed = message?.time?.completed;
-      // Later requests belong to the live ledger: taking them too would count them twice.
       if (!Number.isFinite(completed) || completed >= cutoff || !validID(row.session_id) || !validID(row.id)) {
         summary.skipped++;
         continue;
@@ -53,11 +49,11 @@ export async function backfill({ database = defaultDatabase(), db, store = creat
       const key = createHash("sha256").update(JSON.stringify(["request", row.session_id, row.id])).digest("hex");
       const model = message.model ?? {};
       const providerID = model.providerID;
-      const modelID = canonicalModelID(providerID, model.id);
+      const modelID = canonicalModelID(providerID, model.id, { config: cfg });
       const tokens = message.tokens ?? {};
       const generationTokens = (tokens.output ?? 0) + (tokens.reasoning ?? 0);
       const latencySeconds = Number.isFinite(message.time.created) ? (completed - message.time.created) / 1000 : null;
-      const result = estimate({ providerID, modelID, outputTokenCount: generationTokens, latencySeconds });
+      const result = estimate({ providerID, modelID, outputTokenCount: generationTokens, latencySeconds, config: cfg });
       const record = {
         version: 1, key, sessionID: row.session_id, harness: "opencode", basis: "request",
         recordedAt: new Date(completed).toISOString(),
@@ -66,8 +62,6 @@ export async function backfill({ database = defaultDatabase(), db, store = creat
               timing: "opencode-db-request-time", attribution: "opencode-db-request-model" }
           : { status: "unsupported", reason: result.reason }),
       };
-      // Records are write-once. --reestimate replaces a backfilled record only when the
-      // estimator would now say something different (an assumption changed, a model was added).
       const existing = await store.get("records", key);
       const stale = reestimate && existing?.basis === "request" && JSON.stringify(existing) !== JSON.stringify(record);
       if (existing && !stale) { summary.existing++; continue; }
