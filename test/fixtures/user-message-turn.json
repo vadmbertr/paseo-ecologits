@@ -1,0 +1,91 @@
+{
+  "request": {
+    "agentId": "agent-fixture",
+    "direction": "tail",
+    "limit": 1,
+    "wholeTurns": true
+  },
+  "page": {
+    "agentId": "agent-fixture",
+    "entries": [
+      {
+        "provider": "opencode",
+        "item": {
+          "type": "user_message",
+          "text": "<redacted>",
+          "messageId": "msg_user_user_message"
+        },
+        "timestamp": "2026-11-30T15:00:00.000Z",
+        "seqStart": 0,
+        "seqEnd": 0,
+        "sourceSeqRanges": [],
+        "turnId": "turn-user",
+        "collapsed": []
+      },
+      {
+        "provider": "opencode",
+        "item": {
+          "type": "reasoning",
+          "text": "<redacted>"
+        },
+        "timestamp": "2026-11-30T15:00:00.000Z",
+        "seqStart": 0,
+        "seqEnd": 0,
+        "sourceSeqRanges": [],
+        "turnId": "turn-user",
+        "collapsed": [
+          "reasoning_merge"
+        ]
+      },
+      {
+        "provider": "opencode",
+        "item": {
+          "type": "assistant_message",
+          "text": "<redacted>",
+          "messageId": "msg_user_assistant_message"
+        },
+        "timestamp": "2026-11-30T15:00:00.000Z",
+        "seqStart": 0,
+        "seqEnd": 0,
+        "sourceSeqRanges": [],
+        "turnMetrics": [
+          {
+            "label": "Model",
+            "value": "mistral/mistral-small-latest (default)"
+          },
+          {
+            "label": "Response",
+            "value": "~20 tok/s"
+          },
+          {
+            "label": "Whole turn",
+            "value": "~5 tok/s"
+          },
+          {
+            "label": "Elapsed",
+            "value": "3.1s"
+          },
+          {
+            "label": "Model time",
+            "value": "3.1s"
+          },
+          {
+            "label": "TTFT",
+            "value": "2.2s"
+          },
+          {
+            "label": "Tokens",
+            "value": "37 ↑ · 17 ↓"
+          },
+          {
+            "label": "Cache",
+            "value": "100%",
+            "tone": "ok"
+          }
+        ],
+        "turnId": "turn-user",
+        "collapsed": []
+      }
+    ]
+  }
+}

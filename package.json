@@ -1,0 +1,18 @@
+{
+  "name": "paseo-ecologits",
+  "version": "1.0.0",
+  "description": "Multi-criteria LLM environmental footprint plugin (EcoLogits) for Paseo",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vadmbertr/paseo-ecologits.git"
+  },
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "bin": {
+    "paseo-ecologits-report": "./bin/report.mjs",
+    "paseo-ecologits-backfill": "./bin/backfill.mjs"
+  },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "dependencies": { "@ecologits/ecologits.js": "3.0.0" }
+}

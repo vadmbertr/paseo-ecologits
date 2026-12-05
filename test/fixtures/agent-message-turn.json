@@ -1,0 +1,108 @@
+{
+  "request": {
+    "agentId": "agent-fixture",
+    "direction": "tail",
+    "limit": 1,
+    "wholeTurns": true
+  },
+  "page": {
+    "agentId": "agent-fixture",
+    "entries": [
+      {
+        "provider": "opencode",
+        "item": {
+          "type": "tool_call",
+          "callId": "paseo-agent-message:00000000-0000-4000-8000-000000000000",
+          "agentMessage": {
+            "event": "message",
+            "sender": {
+              "id": "agent-sender",
+              "title": "<redacted>"
+            },
+            "text": "<redacted>"
+          },
+          "name": "agent_message",
+          "status": "completed",
+          "error": null,
+          "detail": {
+            "type": "plain_text",
+            "text": "<redacted>",
+            "icon": "bot"
+          },
+          "summary": null
+        },
+        "timestamp": "2026-11-30T15:00:00.000Z",
+        "seqStart": 0,
+        "seqEnd": 0,
+        "sourceSeqRanges": [],
+        "turnId": "turn-agent",
+        "collapsed": [
+          "tool_lifecycle"
+        ]
+      },
+      {
+        "provider": "opencode",
+        "item": {
+          "type": "reasoning",
+          "text": "<redacted>"
+        },
+        "timestamp": "2026-11-30T15:00:00.000Z",
+        "seqStart": 0,
+        "seqEnd": 0,
+        "sourceSeqRanges": [],
+        "turnId": "turn-agent",
+        "collapsed": [
+          "reasoning_merge"
+        ]
+      },
+      {
+        "provider": "opencode",
+        "item": {
+          "type": "assistant_message",
+          "text": "<redacted>",
+          "messageId": "msg_agent_assistant_message"
+        },
+        "timestamp": "2026-11-30T15:00:00.000Z",
+        "seqStart": 0,
+        "seqEnd": 0,
+        "sourceSeqRanges": [],
+        "turnMetrics": [
+          {
+            "label": "Model",
+            "value": "mistral/mistral-small-latest (default)"
+          },
+          {
+            "label": "Response",
+            "value": "~75 tok/s"
+          },
+          {
+            "label": "Whole turn",
+            "value": "~12 tok/s"
+          },
+          {
+            "label": "Elapsed",
+            "value": "1.5s"
+          },
+          {
+            "label": "Model time",
+            "value": "1.5s"
+          },
+          {
+            "label": "TTFT",
+            "value": "1.2s"
+          },
+          {
+            "label": "Tokens",
+            "value": "14.4K ↑ · 18 ↓"
+          },
+          {
+            "label": "Cache",
+            "value": "8%"
+          }
+        ],
+        "turnId": "turn-agent",
+        "collapsed": []
+      }
+    ]
+  }
+}
